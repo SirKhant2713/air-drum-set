@@ -148,12 +148,14 @@
       .drum.hit-cymbal { animation: cymbalWobble .45s ease-out; }
       .drum .flash {
         position: absolute; inset: -6%; border-radius: 50%; pointer-events: none;
-        border: 3px solid rgba(255,255,255,.0);
+        border: 4px solid rgba(255,255,255,0);
+        background: radial-gradient(circle, rgba(255,255,255,.55) 0%, rgba(255,255,255,.14) 55%, rgba(255,255,255,0) 72%);
+        opacity: 0;
       }
-      .drum.go .flash { animation: ripple .38s ease-out; }
+      .drum.go .flash { animation: ripple .45s ease-out; }
       @keyframes ripple {
-        0% { border-color: rgba(255,255,255,.85); transform: scale(.82); opacity: 1; }
-        100% { border-color: rgba(255,255,255,0); transform: scale(1.28); opacity: 0; }
+        0% { border-color: rgba(255,255,255,.95); box-shadow: 0 0 26px rgba(255,255,255,.75); transform: scale(.86); opacity: 1; }
+        100% { border-color: rgba(255,255,255,0); box-shadow: 0 0 0 rgba(255,255,255,0); transform: scale(1.3); opacity: 0; }
       }
       @media (prefers-reduced-motion: reduce) {
         .drum.hit-round, .drum.hit-cymbal, .drum.go .flash { animation-duration: .01s; }
@@ -479,11 +481,13 @@
         [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
         [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]
       ];
-      var FINGERTIPS = [8, 12]; /* index + middle fingertips */
+      var FINGERTIPS = [8, 12]; /* fingertips drawn larger on the skeleton */
+      var TRIGGER_TIP = 8;      /* index fingertip only — the striking finger */
       var lastHitAt = {};       /* drum name -> ms timestamp */
-      var HIT_COOLDOWN = 120;   /* ms per drum */
+      var HIT_COOLDOWN = 250;   /* ms per drum */
+      var DWELL_RESET = 1500;   /* ms a tip may sit in one zone before its struck flag clears */
       var smoothLm = {};        /* handIndex -> smoothed landmarks */
-      var tipZone = {};         /* handIndex:tip -> drum it is inside now */
+      var tipState = {};        /* "handIndex:tip" -> { struck, zone, zoneSince } */
       var drumRects = {};       /* drum name -> {cx, cy, rx, ry} in stage px */
 
       function refreshDrumRects() {
@@ -699,7 +703,7 @@
         stage.classList.remove("live");
         ctx2d.clearRect(0, 0, canvas.width, canvas.height);
         smoothLm = {};
-        tipZone = {};
+        tipState = {};
         hideStageMsg();
         camBtn.disabled = false;
         camBtn.textContent = "ကင်မရာ ဖွင့်မယ်";
@@ -784,24 +788,40 @@
             ctx2d.fill();
           });
 
-          /* hit detection: a fingertip entering a drum zone strikes it right away */
-          FINGERTIPS.forEach(function (tip) {
-            var key = hi + ":" + tip;
-            var s = toStage(sm[tip].x, sm[tip].y);
-            var name = drumAt(s.x, s.y);
-            if (name && tipZone[key] !== name) {
-              if (!lastHitAt[name] || now - lastHitAt[name] >= HIT_COOLDOWN) {
-                lastHitAt[name] = now;
-                strike(name);
-              }
+          /* hit detection: the index fingertip entering a drum's zone fires
+             it — no velocity gate. Phantom hits are held off by the per-tip
+             struck flag (the tip must leave the zone before it can strike
+             that drum again), the 250ms per-drum cooldown, and positions
+             taken from the smoothed landmarks, so skeleton jitter can't
+             retrigger. Safety: if a tip sits in one zone for over 1.5s its
+             struck flag clears, so a stuck state can never lock a drum out. */
+          var key = hi + ":" + TRIGGER_TIP;
+          var s = toStage(sm[TRIGGER_TIP].x, sm[TRIGGER_TIP].y);
+          var st = tipState[key];
+          if (!st) {
+            st = tipState[key] = { struck: null, zone: null, zoneSince: now };
+          }
+          var name = drumAt(s.x, s.y);
+          if (name !== st.zone) {
+            st.zone = name;
+            st.zoneSince = now;
+            if (!name) st.struck = null;
+          }
+          if (name) {
+            if (now - st.zoneSince >= DWELL_RESET) st.struck = null;
+            if (st.struck !== name &&
+                (!lastHitAt[name] || now - lastHitAt[name] >= HIT_COOLDOWN)) {
+              lastHitAt[name] = now;
+              st.struck = name;
+              st.zoneSince = now; /* dwell timer restarts from this hit */
+              strike(name);
             }
-            tipZone[key] = name;
-          });
+          }
         });
 
         /* forget hands that left the frame */
         Object.keys(smoothLm).forEach(function (k) { if (!seen[k]) delete smoothLm[k]; });
-        Object.keys(tipZone).forEach(function (k) { if (!seen[k.split(":")[0]]) delete tipZone[k]; });
+        Object.keys(tipState).forEach(function (k) { if (!seen[k.split(":")[0]]) delete tipState[k]; });
       }
 
       /* unlock audio on first touch anywhere (mobile browsers) */
