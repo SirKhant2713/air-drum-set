@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="my">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>Air Drum Set</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0d12;
+        --panel: #151923;
+        --panel-line: #2a3040;
+        --ink: #f2f4f8;
+        --muted: #a7b0c0;
+        --accent: #ffb020;
+        --green: #3dff7a;
+        --stage-line: rgba(255,255,255,.14);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "Segoe UI", system-ui, -apple-system, "Noto Sans Myanmar", sans-serif;
+        overflow-x: hidden;
+        overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      button, input { min-height: 2.25rem; }
+
+      /* ---------- control bar ---------- */
+      .bar {
+        display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem;
+        padding: .55rem .8rem;
+        background: var(--panel);
+        border-bottom: 1px solid var(--panel-line);
+        z-index: 30;
+      }
+      .bar .spacer { flex: 1; }
+      .btn {
+        appearance: none; border: 1px solid var(--panel-line);
+        background: #1e2534; color: var(--ink);
+        border-radius: .6rem; padding: .45rem .95rem;
+        font-size: .95rem; font-weight: 600; cursor: pointer;
+      }
+      .btn:hover { background: #273046; }
+      .btn.primary { background: var(--accent); border-color: var(--accent); color: #1a1200; }
+      .btn.primary:hover { background: #ffc14d; }
+      .btn:disabled { opacity: .55; cursor: wait; }
+      .stat {
+        display: inline-flex; align-items: baseline; gap: .4rem;
+        font-size: .9rem; color: var(--muted);
+      }
+      .stat b { color: var(--ink); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+      .vol { display: inline-flex; align-items: center; gap: .45rem; font-size: .9rem; color: var(--muted); }
+      .vol input[type="range"] { width: 110px; accent-color: var(--accent); min-height: 2.25rem; }
+      .cam-status { font-size: .85rem; color: var(--muted); }
+      .cam-status.on { color: var(--green); }
+
+      /* ---------- stage ---------- */
+      .stage {
+        position: relative; height: 76dvh; min-height: 430px;
+        overflow: hidden; background:
+          radial-gradient(120% 90% at 50% 0%, #232b3d 0%, #12151d 55%, #0b0d12 100%);
+        user-select: none; touch-action: none;
+      }
+      .stage video, .stage canvas {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        object-fit: cover;
+      }
+      .stage video { transform: scaleX(-1); opacity: 0; transition: opacity .4s; }
+      .stage.live video { opacity: .92; }
+      .stage canvas { pointer-events: none; z-index: 5; }
+      .stage .vignette {
+        position: absolute; inset: 0; pointer-events: none; z-index: 4;
+        background: radial-gradient(115% 100% at 50% 45%, transparent 55%, rgba(0,0,0,.45) 100%);
+      }
+      .stage-msg {
+        position: absolute; left: 50%; top: 43%; transform: translateX(-50%);
+        z-index: 6; max-width: min(92%, 30rem); text-align: center;
+        background: rgba(10,12,18,.72); border: 1px solid var(--stage-line);
+        border-radius: .8rem; padding: .6rem 1rem; font-size: .95rem; line-height: 1.55;
+        pointer-events: none;
+      }
+      .stage-msg:empty { display: none; }
+
+      /* ---------- drums ---------- */
+      .drum {
+        position: absolute; z-index: 10;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: .1rem; text-align: center; cursor: pointer;
+        border: none; color: var(--ink);
+        font-family: inherit;
+        -webkit-user-select: none; user-select: none;
+        touch-action: none;
+      }
+      .drum .en { font-weight: 800; letter-spacing: .02em; line-height: 1.1; }
+      .drum .my { font-weight: 500; line-height: 1.25; opacity: .92; }
+      .drum:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+      /* round drums */
+      .drum.round {
+        border-radius: 50%;
+        background:
+          radial-gradient(circle at 50% 42%, #fdfdfd 0%, #e8e6df 46%, #c9c4b8 78%, #a9a294 100%);
+        color: #22242a;
+        box-shadow:
+          0 0 0 .45rem var(--shell, #7a1f1f),
+          0 0 0 .62rem rgba(0,0,0,.55),
+          0 1.1rem 1.6rem rgba(0,0,0,.55),
+          inset 0 -.5rem 1rem rgba(0,0,0,.18);
+      }
+      .drum.round .my { color: #4a4438; }
+
+      /* cymbals */
+      .drum.cymbal {
+        border-radius: 50%;
+        background:
+          radial-gradient(circle at 50% 46%, #ffe9a8 0%, #f5c542 34%, #d99a16 62%, #a96f06 88%, #8a5803 100%);
+        color: #3a2700;
+        box-shadow:
+          0 0 0 .18rem rgba(90,58,0,.65),
+          0 .9rem 1.4rem rgba(0,0,0,.55),
+          inset 0 -.6rem 1.1rem rgba(90,50,0,.35),
+          inset 0 .35rem .7rem rgba(255,255,255,.45);
+      }
+      .drum.cymbal::after {
+        content: ""; position: absolute; left: 50%; top: 50%;
+        width: 16%; height: 22%; transform: translate(-50%,-58%);
+        border-radius: 50%;
+        background: radial-gradient(circle at 42% 35%, #fff3c4, #e0a81c 70%, #9c6d05);
+        box-shadow: 0 .1rem .25rem rgba(0,0,0,.35);
+        pointer-events: none;
+      }
+      .drum.cymbal .en, .drum.cymbal .my { position: relative; z-index: 1; text-shadow: 0 1px 0 rgba(255,244,200,.6); }
+
+      /* hit feedback */
+      @keyframes drumBounce {
+        0% { transform: scale(1); }
+        30% { transform: scale(.9) translateY(2.5%); }
+        60% { transform: scale(1.05) translateY(-1%); }
+        100% { transform: scale(1); }
+      }
+      @keyframes cymbalWobble {
+        0% { transform: rotate(0deg) scale(1); }
+        25% { transform: rotate(-2.6deg) scale(1.03); }
+        55% { transform: rotate(2deg) scale(1.01); }
+        80% { transform: rotate(-1deg); }
+        100% { transform: rotate(0deg) scale(1); }
+      }
+      .drum.hit-round { animation: drumBounce .22s ease-out; }
+      .drum.hit-cymbal { animation: cymbalWobble .45s ease-out; }
+      .drum .flash {
+        position: absolute; inset: -6%; border-radius: 50%; pointer-events: none;
+        border: 3px solid rgba(255,255,255,.0);
+      }
+      .drum.go .flash { animation: ripple .38s ease-out; }
+      @keyframes ripple {
+        0% { border-color: rgba(255,255,255,.85); transform: scale(.82); opacity: 1; }
+        100% { border-color: rgba(255,255,255,0); transform: scale(1.28); opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .drum.hit-round, .drum.hit-cymbal, .drum.go .flash { animation-duration: .01s; }
+      }
+
+      /* sizes / layout — % of stage, tuned per breakpoint below */
+      .drum .en { font-size: clamp(.72rem, 2.4vmin, 1.05rem); }
+      .drum .my { font-size: clamp(.68rem, 2.1vmin, .95rem); }
+
+      #crash  { left: 3%;  top: 4%;  width: 30vmin; height: 19vmin; max-width: 240px; max-height: 150px; }
+      #ride   { right: 3%; top: 4%;  width: 32vmin; height: 20vmin; max-width: 255px; max-height: 160px; }
+      #hihat  { left: 2%;  top: 38%; width: 25vmin; height: 16vmin; max-width: 200px; max-height: 128px; }
+      #hitom  { left: 50%; top: 13%; transform: translateX(-50%); width: 24vmin; height: 24vmin; max-width: 185px; max-height: 185px; --shell:#1f4d6b; }
+      #snare  { left: 13%; bottom: 5%; width: 27vmin; height: 27vmin; max-width: 205px; max-height: 205px; --shell:#7a1f1f; }
+      #kick   { left: 50%; bottom: 2%; transform: translateX(-50%); width: 31vmin; height: 31vmin; max-width: 235px; max-height: 235px; --shell:#20242e; }
+      #lotom  { right: 11%; bottom: 5%; width: 28vmin; height: 28vmin; max-width: 215px; max-height: 215px; --shell:#5b3a14; }
+      /* keep the centered drums centered while their bounce animation runs */
+      #hitom.hit-round, #kick.hit-round { animation-name: drumBounceC; }
+      @keyframes drumBounceC {
+        0% { transform: translateX(-50%) scale(1); }
+        30% { transform: translateX(-50%) scale(.9) translateY(2.5%); }
+        60% { transform: translateX(-50%) scale(1.05) translateY(-1%); }
+        100% { transform: translateX(-50%) scale(1); }
+      }
+
+      @media (max-width: 560px) {
+        .stage { height: 68dvh; min-height: 400px; }
+        #crash { left: 1%; top: 2%; }
+        #ride  { right: 1%; top: 2%; }
+        #hihat { left: 0%; top: 34%; }
+        #hitom { top: 17%; }
+        #snare { left: 3%; bottom: 16%; }
+        #lotom { right: 3%; bottom: 16%; }
+        #kick  { bottom: 1%; }
+        .vol input[type="range"] { width: 84px; }
+      }
+
+      /* ---------- help ---------- */
+      .help {
+        padding: .9rem 1rem 1.2rem;
+        background: var(--panel);
+        border-top: 1px solid var(--panel-line);
+      }
+      .help h2 { margin: 0 0 .5rem; font-size: 1.05rem; }
+      .help p.howto { margin: 0; line-height: 1.75; color: var(--ink); font-size: .97rem; }
+      .help p.note { margin: .6rem 0 0; color: var(--muted); font-size: .9rem; line-height: 1.6; }
+      .legend { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin-top: .55rem; font-size: .9rem; color: var(--muted); }
+      .dot { display: inline-block; width: .8rem; height: .8rem; border-radius: 50%; vertical-align: -0.1rem; margin-right: .35rem; }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <button class="btn primary" id="camBtn" type="button">ကင်မရာ ဖွင့်မယ်</button>
+      <span class="cam-status" id="camStatus">ကင်မရာ မဖွင့်ရသေးဘူး — နှိပ်တီးလို့လည်း ရတယ်</span>
+      <span class="spacer"></span>
+      <span class="stat">ရိုက်ချက် <b id="hitCount">0</b></span>
+      <label class="vol">အသံ
+        <input type="range" id="vol" min="0" max="100" value="100" aria-label="အသံအတိုးအကျယ်" />
+      </label>
+      <button class="btn" id="resetBtn" type="button">ပြန်စမယ်</button>
+    </div>
+
+    <div class="stage-wrap">
+      <div class="stage" id="stage">
+        <video id="cam" playsinline muted autoplay></video>
+        <div class="vignette"></div>
+        <canvas id="overlay"></canvas>
+        <div class="stage-msg" id="stageMsg"></div>
+
+        <button class="drum cymbal" id="crash" type="button" data-drum="crash" aria-label="Crash cymbal">
+          <span class="flash"></span><span class="en">CRASH</span><span class="my">ခရက်ရှ်</span>
+        </button>
+        <button class="drum cymbal" id="ride" type="button" data-drum="ride" aria-label="Ride cymbal">
+          <span class="flash"></span><span class="en">RIDE</span><span class="my">ရိုက်</span>
+        </button>
+        <button class="drum cymbal" id="hihat" type="button" data-drum="hihat" aria-label="Hi-hat">
+          <span class="flash"></span><span class="en">HI-HAT</span><span class="my">ဟိုင်းဟတ်</span>
+        </button>
+        <button class="drum round" id="hitom" type="button" data-drum="hitom" aria-label="High tom">
+          <span class="flash"></span><span class="en">HIGH TOM</span><span class="my">တုမ် အမြင့်</span>
+        </button>
+        <button class="drum round" id="snare" type="button" data-drum="snare" aria-label="Snare drum">
+          <span class="flash"></span><span class="en">SNARE</span><span class="my">စနဲယား</span>
+        </button>
+        <button class="drum round" id="kick" type="button" data-drum="kick" aria-label="Kick drum">
+          <span class="flash"></span><span class="en">KICK</span><span class="my">ကစ်</span>
+        </button>
+        <button class="drum round" id="lotom" type="button" data-drum="lotom" aria-label="Floor tom">
+          <span class="flash"></span><span class="en">FLOOR TOM</span><span class="my">တုမ် အနိမ့်</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="help">
+      <h2>ဘယ်လို တီးရမလဲ</h2>
+      <p class="howto">ကင်မရာ ဖွင့်ပြီး လက်ချောင်းထိပ်ကို ဒရမ်ပေါ် ချရိုက်လိုက်၊ ဒါပဲ။ ကင်မရာ မသုံးချင်ရင် ဒရမ်တွေကို တိုက်ရိုက် နှိပ်တီးလို့လည်း ရတယ်။</p>
+      <div class="legend">
+        <span><span class="dot" style="background:#3dff7a"></span>ဘယ်လက်</span>
+        <span><span class="dot" style="background:#ffb020"></span>ညာလက်</span>
+      </div>
+      <p class="note">အလင်းကောင်းတဲ့ နေရာဆို လက်ကို ပိုမှန်မှန် လိုက်နိုင်တယ်။</p>
+    </div>
+
+    <script>
+      "use strict";
+
+      /* ================= Audio: every drum synthesized with WebAudio ================= */
+      var actx = null, master = null, verbIn = null;
+      var volSlider = document.getElementById("vol");
+
+      function ensureAudio() {
+        if (!actx) {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          actx = new AC();
+          master = actx.createGain();
+          master.gain.value = volSlider.value / 100;
+          var comp = actx.createDynamicsCompressor();
+          comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 5;
+          comp.attack.value = 0.002; comp.release.value = 0.12;
+          var makeup = actx.createGain();
+          makeup.gain.value = 1.7;
+          master.connect(comp); comp.connect(makeup); makeup.connect(actx.destination);
+          /* small room: generated-impulse reverb, each drum sends a little into it */
+          verbIn = actx.createGain();
+          var verb = actx.createConvolver();
+          verb.buffer = makeImpulse(1.5, 2.8);
+          var verbTone = actx.createBiquadFilter();
+          verbTone.type = "lowpass"; verbTone.frequency.value = 5200;
+          var wet = actx.createGain(); wet.gain.value = 0.9;
+          verbIn.connect(verb); verb.connect(verbTone); verbTone.connect(wet); wet.connect(comp);
+        }
+        if (actx.state === "suspended") actx.resume();
+        return actx;
+      }
+
+      /* stereo noise burst that decays like a small room's reflections */
+      function makeImpulse(dur, decay) {
+        var rate = actx.sampleRate, len = Math.floor(rate * dur);
+        var buf = actx.createBuffer(2, len, rate);
+        for (var ch = 0; ch < 2; ch++) {
+          var d = buf.getChannelData(ch);
+          for (var i = 0; i < len; i++) {
+            d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+          }
+        }
+        return buf;
+      }
+
+      /* one gain per hit: dry signal to master, a per-drum amount to the room */
+      function drumBus(wetAmt) {
+        var bus = actx.createGain();
+        bus.connect(master);
+        var send = actx.createGain();
+        send.gain.value = wetAmt;
+        bus.connect(send); send.connect(verbIn);
+        return bus;
+      }
+
+      volSlider.addEventListener("input", function () {
+        if (master) master.gain.setTargetAtTime(volSlider.value / 100, actx.currentTime, 0.01);
+      });
+
+      var noiseBuf = null;
+      function getNoise() {
+        if (!noiseBuf) {
+          var len = actx.sampleRate * 1.2;
+          noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
+          var d = noiseBuf.getChannelData(0);
+          for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        }
+        return noiseBuf;
+      }
+      /* inharmonic partial banks for the metal voices (hat / crash / ride) */
+      var HAT_FREQS   = [3156, 4800, 5064, 5688, 7044, 10140];
+      var CRASH_FREQS = [2370, 3600, 3800, 4270, 5280, 7600];
+      var RIDE_FREQS  = [3720, 4970, 5580, 6690, 8230, 10930];
+
+      function noiseHit(dest, t, dur, filterType, freq, q, gainPeak, freqEnd) {
+        var src = actx.createBufferSource(); src.buffer = getNoise(); src.loop = true;
+        var f = actx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q || 0.8;
+        if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, t + dur);
+        var g = actx.createGain();
+        g.gain.setValueAtTime(gainPeak, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        src.connect(f); f.connect(g); g.connect(dest);
+        src.start(t); src.stop(t + dur + 0.05);
+      }
+      function toneDrop(dest, t, f0, f1, dur, gainPeak, type) {
+        var o = actx.createOscillator(); o.type = type || "sine";
+        o.frequency.setValueAtTime(f0, t);
+        o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur * 0.55);
+        var g = actx.createGain();
+        g.gain.setValueAtTime(gainPeak, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        o.connect(g); g.connect(dest);
+        o.start(t); o.stop(t + dur + 0.05);
+      }
+      function toneFixed(dest, t, freq, dur, gainPeak, type) {
+        var o = actx.createOscillator(); o.type = type || "sine";
+        o.frequency.value = freq;
+        var g = actx.createGain();
+        g.gain.setValueAtTime(gainPeak, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        o.connect(g); g.connect(dest);
+        o.start(t); o.stop(t + dur + 0.05);
+      }
+      /* cymbal metal: detuned square partials through a highpass, one shared decay */
+      function metalHit(dest, t, freqs, hpFreq, dur, gainPeak) {
+        var f = actx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = hpFreq;
+        var g = actx.createGain();
+        g.gain.setValueAtTime(gainPeak, t);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+        f.connect(g); g.connect(dest);
+        freqs.forEach(function (fr) {
+          var o = actx.createOscillator(); o.type = "square";
+          o.frequency.value = fr * (0.995 + Math.random() * 0.01);
+          var og = actx.createGain(); og.gain.value = 1 / freqs.length;
+          o.connect(og); og.connect(f);
+          o.start(t); o.stop(t + dur + 0.05);
+        });
+      }
+      function playDrum(name) {
+        if (!ensureAudio()) return;
+        var t = actx.currentTime;
+        var vel = 0.9 + Math.random() * 0.2;   /* no two hits identical, like a real kit */
+        var jit = 0.98 + Math.random() * 0.04; /* slight pitch drift from hit to hit */
+        var bus;
+        switch (name) {
+          case "kick":
+            bus = drumBus(0.10);
+            noiseHit(bus, t, 0.025, "bandpass", 3200, 1.0, 0.5 * vel); /* beater click */
+            toneDrop(bus, t, 165 * jit, 44, 0.5, 1.05 * vel);          /* deep boom */
+            toneDrop(bus, t, 62, 40, 0.6, 0.45 * vel);                 /* sub weight */
+            toneDrop(bus, t, 240, 95, 0.09, 0.22 * vel, "triangle");   /* skin thump */
+            break;
+          case "snare":
+            bus = drumBus(0.16);
+            noiseHit(bus, t, 0.09, "bandpass", 1900, 0.7, 0.85 * vel); /* crack */
+            noiseHit(bus, t, 0.2, "highpass", 5800, 0.7, 0.5 * vel);   /* wire sizzle */
+            toneDrop(bus, t, 196, 148, 0.11, 0.65 * vel, "triangle");  /* body, ~180Hz */
+            toneFixed(bus, t, 340, 0.05, 0.16 * vel, "triangle");      /* shell ping */
+            break;
+          case "hihat":
+            bus = drumBus(0.07);
+            metalHit(bus, t, HAT_FREQS, 7600, 0.055, 0.55 * vel);      /* metallic chick */
+            noiseHit(bus, t, 0.04, "highpass", 8200, 0.9, 0.32 * vel);
+            break;
+          case "hitom":
+            bus = drumBus(0.18);
+            noiseHit(bus, t, 0.015, "lowpass", 1400, 0.7, 0.3 * vel);  /* stick attack */
+            toneDrop(bus, t, 210 * jit, 108, 0.38, 0.95 * vel);        /* warm thump */
+            toneFixed(bus, t, 315 * jit, 0.22, 0.2 * vel);             /* overtone ring */
+            toneFixed(bus, t, 462 * jit, 0.3, 0.09 * vel);
+            break;
+          case "lotom":
+            bus = drumBus(0.18);
+            noiseHit(bus, t, 0.015, "lowpass", 1100, 0.7, 0.3 * vel);  /* stick attack */
+            toneDrop(bus, t, 148 * jit, 66, 0.55, 1.0 * vel);          /* deep thump */
+            toneFixed(bus, t, 222 * jit, 0.34, 0.2 * vel);             /* overtone ring */
+            toneFixed(bus, t, 326 * jit, 0.42, 0.09 * vel);
+            break;
+          case "crash":
+            bus = drumBus(0.32);
+            noiseHit(bus, t, 0.03, "bandpass", 900, 0.8, 0.4 * vel);   /* opening clang */
+            noiseHit(bus, t, 2.1, "highpass", 5200, 0.8, 0.6 * vel, 3600); /* long shimmer */
+            noiseHit(bus, t, 1.1, "bandpass", 3400, 1.2, 0.28 * vel);
+            metalHit(bus, t, CRASH_FREQS, 3800, 1.7, 0.5 * vel);
+            break;
+          case "ride":
+            bus = drumBus(0.22);
+            noiseHit(bus, t, 0.02, "bandpass", 6500, 1.2, 0.4 * vel);  /* stick tick */
+            metalHit(bus, t, RIDE_FREQS, 5000, 0.5, 0.45 * vel);       /* ping */
+            noiseHit(bus, t, 0.85, "highpass", 6300, 0.9, 0.2 * vel);  /* wash */
+            toneFixed(bus, t, 612, 0.35, 0.06 * vel);                  /* bell hint */
+            break;
+        }
+      }
+
+      /* ================= Drums: hit feedback + counter ================= */
+      var hitCount = 0;
+      var countEl = document.getElementById("hitCount");
+      var drumEls = {};
+      document.querySelectorAll(".drum").forEach(function (el) {
+        drumEls[el.getAttribute("data-drum")] = el;
+        el.addEventListener("pointerdown", function (e) {
+          e.preventDefault();
+          strike(el.getAttribute("data-drum"));
+        });
+      });
+      document.getElementById("resetBtn").addEventListener("click", function () {
+        hitCount = 0; countEl.textContent = "0";
+      });
+
+      function strike(name) {
+        playDrum(name);
+        hitCount++; countEl.textContent = String(hitCount);
+        var el = drumEls[name];
+        if (!el) return;
+        var anim = el.classList.contains("cymbal") ? "hit-cymbal" : "hit-round";
+        el.classList.remove(anim, "go");
+        void el.offsetWidth; /* restart animation */
+        el.classList.add(anim, "go");
+      }
+
+      /* ================= Camera + MediaPipe Hands ================= */
+      var stage = document.getElementById("stage");
+      var video = document.getElementById("cam");
+      var canvas = document.getElementById("overlay");
+      var ctx2d = canvas.getContext("2d");
+      var camBtn = document.getElementById("camBtn");
+      var camStatus = document.getElementById("camStatus");
+      var stageMsg = document.getElementById("stageMsg");
+
+      var stream = null, hands = null, running = false, sending = false;
+      var HAND_CONNECTIONS = [
+        [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+        [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]
+      ];
+      var FINGERTIPS = [8, 12]; /* index + middle fingertips */
+      var lastHitAt = {};       /* drum name -> ms timestamp */
+      var HIT_COOLDOWN = 120;   /* ms per drum */
+      var smoothLm = {};        /* handIndex -> smoothed landmarks */
+      var tipZone = {};         /* handIndex:tip -> drum it is inside now */
+      var drumRects = {};       /* drum name -> {cx, cy, rx, ry} in stage px */
+
+      function refreshDrumRects() {
+        var sr = stage.getBoundingClientRect();
+        Object.keys(drumEls).forEach(function (name) {
+          var r = drumEls[name].getBoundingClientRect();
+          drumRects[name] = {
+            cx: r.left - sr.left + r.width / 2,
+            cy: r.top - sr.top + r.height / 2,
+            rx: r.width / 2 * 1.08,
+            ry: r.height / 2 * 1.08
+          };
+        });
+      }
+
+      function sizeCanvas() {
+        var r = stage.getBoundingClientRect();
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(r.width * dpr);
+        canvas.height = Math.round(r.height * dpr);
+        refreshDrumRects();
+      }
+      window.addEventListener("resize", sizeCanvas);
+      sizeCanvas();
+
+      function setStatus(text, on) {
+        camStatus.textContent = text;
+        camStatus.classList.toggle("on", !!on);
+      }
+
+      camBtn.addEventListener("click", function () {
+        ensureAudio();
+        if (running) { stopCamera(); } else { startCamera(); }
+      });
+
+      function startCamera() {
+        if (typeof Hands === "undefined") {
+          stageMsg.textContent = "တစ်ခုခု လွဲနေတယ် — အင်တာနက် စစ်ပြီး ပြန်ဖွင့်ကြည့်ပါ။ နှိပ်တီးလို့တော့ ရတယ်။";
+          return;
+        }
+        camBtn.disabled = true;
+        camBtn.textContent = "ဖွင့်နေတယ်…";
+        stageMsg.textContent = "";
+        navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+          audio: false
+        }).then(function (s) {
+          stream = s;
+          video.srcObject = s;
+          return video.play();
+        }).then(function () {
+          if (!hands) {
+            hands = new Hands({ locateFile: function (f) {
+              return "https://cdn.jsdelivr.net/npm/@mediapipe/hands/" + f;
+            }});
+            hands.setOptions({
+              maxNumHands: 2,
+              modelComplexity: 0,
+              minDetectionConfidence: 0.5,
+              minTrackingConfidence: 0.45
+            });
+            hands.onResults(onHands);
+          }
+          running = true;
+          stage.classList.add("live");
+          refreshDrumRects();
+          camBtn.disabled = false;
+          camBtn.textContent = "ကင်မရာ ပိတ်မယ်";
+          setStatus("ကင်မရာ ပွင့်ပြီ — တီးလို့ရပြီ", true);
+          requestAnimationFrame(tick);
+        }).catch(function () {
+          camBtn.disabled = false;
+          camBtn.textContent = "ကင်မရာ ဖွင့်မယ်";
+          setStatus("ကင်မရာ မဖွင့်ရသေးဘူး — နှိပ်တီးလို့လည်း ရတယ်", false);
+          stageMsg.textContent = "ကင်မရာ ဖွင့်မရဘူး — permission ပိတ်ထားတာ ဖြစ်နိုင်တယ်။ နှိပ်တီးလို့တော့ ရတယ်။";
+        });
+      }
+
+      function stopCamera() {
+        running = false;
+        if (stream) { stream.getTracks().forEach(function (tr) { tr.stop(); }); stream = null; }
+        video.srcObject = null;
+        stage.classList.remove("live");
+        ctx2d.clearRect(0, 0, canvas.width, canvas.height);
+        smoothLm = {};
+        tipZone = {};
+        camBtn.textContent = "ကင်မရာ ဖွင့်မယ်";
+        setStatus("ကင်မရာ ပိတ်ထားတယ် — နှိပ်တီးလို့လည်း ရတယ်", false);
+      }
+
+      function tick() {
+        if (!running) return;
+        if (!sending && video.readyState >= 2) {
+          sending = true;
+          hands.send({ image: video }).catch(function () {}).then(function () { sending = false; });
+        }
+        requestAnimationFrame(tick);
+      }
+
+      /* Map normalized video coords -> stage pixel coords.
+         The video is object-fit: cover and mirrored, so undo the crop then flip x. */
+      function toStage(nx, ny) {
+        var sw = stage.clientWidth, sh = stage.clientHeight;
+        var vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+        var scale = Math.max(sw / vw, sh / vh);
+        var dw = vw * scale, dh = vh * scale;
+        var ox = (sw - dw) / 2, oy = (sh - dh) / 2;
+        return { x: sw - (ox + nx * dw), y: oy + ny * dh, nx: nx, ny: ny };
+      }
+
+      function drumAt(px, py) {
+        var names = Object.keys(drumRects);
+        for (var i = 0; i < names.length; i++) {
+          var d = drumRects[names[i]];
+          var dx = (px - d.cx) / d.rx, dy = (py - d.cy) / d.ry;
+          if (dx * dx + dy * dy <= 1) return names[i];
+        }
+        return null;
+      }
+
+      function onHands(results) {
+        ctx2d.clearRect(0, 0, canvas.width, canvas.height);
+        if (!results.multiHandLandmarks) return;
+        var dpr = canvas.width / stage.clientWidth;
+        var now = performance.now();
+        var seen = {};
+
+        results.multiHandLandmarks.forEach(function (lm, hi) {
+          seen[hi] = true;
+          var handed = (results.multiHandedness && results.multiHandedness[hi])
+            ? results.multiHandedness[hi].label : "Right";
+          var color = handed === "Left" ? "#3dff7a" : "#ffb020";
+
+          /* smooth the landmarks so the skeleton glides instead of jittering */
+          var sm = smoothLm[hi];
+          if (!sm) {
+            sm = smoothLm[hi] = lm.map(function (p) { return { x: p.x, y: p.y }; });
+          } else {
+            for (var i = 0; i < lm.length; i++) {
+              sm[i].x += (lm[i].x - sm[i].x) * 0.55;
+              sm[i].y += (lm[i].y - sm[i].y) * 0.55;
+            }
+          }
+
+          /* skeleton */
+          ctx2d.lineWidth = 2.4 * dpr;
+          ctx2d.strokeStyle = color;
+          ctx2d.beginPath();
+          HAND_CONNECTIONS.forEach(function (c) {
+            var a = toStage(sm[c[0]].x, sm[c[0]].y);
+            var b = toStage(sm[c[1]].x, sm[c[1]].y);
+            ctx2d.moveTo(a.x * dpr, a.y * dpr);
+            ctx2d.lineTo(b.x * dpr, b.y * dpr);
+          });
+          ctx2d.stroke();
+          /* joints */
+          ctx2d.fillStyle = color;
+          sm.forEach(function (p, idx) {
+            var s = toStage(p.x, p.y);
+            ctx2d.beginPath();
+            ctx2d.arc(s.x * dpr, s.y * dpr, (FINGERTIPS.indexOf(idx) >= 0 ? 6 : 3.4) * dpr, 0, Math.PI * 2);
+            ctx2d.fill();
+          });
+
+          /* hit detection: a fingertip entering a drum zone strikes it right away */
+          FINGERTIPS.forEach(function (tip) {
+            var key = hi + ":" + tip;
+            var s = toStage(sm[tip].x, sm[tip].y);
+            var name = drumAt(s.x, s.y);
+            if (name && tipZone[key] !== name) {
+              if (!lastHitAt[name] || now - lastHitAt[name] >= HIT_COOLDOWN) {
+                lastHitAt[name] = now;
+                strike(name);
+              }
+            }
+            tipZone[key] = name;
+          });
+        });
+
+        /* forget hands that left the frame */
+        Object.keys(smoothLm).forEach(function (k) { if (!seen[k]) delete smoothLm[k]; });
+        Object.keys(tipZone).forEach(function (k) { if (!seen[k.split(":")[0]]) delete tipZone[k]; });
+      }
+
+      /* unlock audio on first touch anywhere (mobile browsers) */
+      document.addEventListener("pointerdown", function () { ensureAudio(); }, { once: true });
+    </script>
+  </body>
+</html>
