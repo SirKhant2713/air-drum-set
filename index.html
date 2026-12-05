@@ -80,12 +80,13 @@
       }
       .stage-msg {
         position: absolute; left: 50%; top: 43%; transform: translateX(-50%);
-        z-index: 6; max-width: min(92%, 30rem); text-align: center;
-        background: rgba(10,12,18,.72); border: 1px solid var(--stage-line);
-        border-radius: .8rem; padding: .6rem 1rem; font-size: .95rem; line-height: 1.55;
-        pointer-events: none;
+        z-index: 20; max-width: min(92%, 30rem); text-align: center;
+        background: rgba(10,12,18,.82); border: 1px solid var(--stage-line);
+        border-radius: .8rem; padding: .7rem 1rem .8rem; font-size: .95rem; line-height: 1.55;
+        pointer-events: auto;
       }
-      .stage-msg:empty { display: none; }
+      .stage-msg[hidden] { display: none; }
+      .stage-msg .retry-btn { margin-top: .65rem; }
 
       /* ---------- drums ---------- */
       .drum {
@@ -225,10 +226,13 @@
 
     <div class="stage-wrap">
       <div class="stage" id="stage">
-        <video id="cam" playsinline muted autoplay></video>
+        <video id="cam" playsinline="playsinline" webkit-playsinline muted autoplay></video>
         <div class="vignette"></div>
         <canvas id="overlay"></canvas>
-        <div class="stage-msg" id="stageMsg"></div>
+        <div class="stage-msg" id="stageMsg" hidden>
+          <div id="stageMsgText"></div>
+          <button class="btn primary retry-btn" id="retryBtn" type="button">camera ပြန်ဖွင့်မယ်</button>
+        </div>
 
         <button class="drum cymbal" id="crash" type="button" data-drum="crash" aria-label="Crash cymbal">
           <span class="flash"></span><span class="en">CRASH</span><span class="my">ခရက်ရှ်</span>
@@ -474,8 +478,10 @@
       var camBtn = document.getElementById("camBtn");
       var camStatus = document.getElementById("camStatus");
       var stageMsg = document.getElementById("stageMsg");
+      var stageMsgText = document.getElementById("stageMsgText");
+      var retryBtn = document.getElementById("retryBtn");
 
-      var stream = null, hands = null, running = false, sending = false;
+      var stream = null, hands = null, running = false, sending = false, starting = false;
       var HAND_CONNECTIONS = [
         [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
         [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]
@@ -515,69 +521,190 @@
         camStatus.classList.toggle("on", !!on);
       }
 
+      function showStageError(text) {
+        stageMsgText.textContent = text;
+        stageMsg.hidden = false;
+      }
+      function hideStageMsg() {
+        stageMsg.hidden = true;
+        stageMsgText.textContent = "";
+      }
+
+      function cameraErrorText(err) {
+        if (!err) return "camera ဖွင့်မရဘူး";
+        var n = err.name || "";
+        var m = String(err.message || "").toLowerCase();
+        if (n === "NotAllowedError" || n === "PermissionDeniedError" || n === "SecurityError") {
+          return "camera permission ပိတ်ထားတယ်";
+        }
+        if (n === "NotReadableError" || n === "TrackStartError") {
+          return "တခြား app က camera သုံးနေတယ် — ပိတ်ပြီး ပြန်စမ်းပေးပါ";
+        }
+        if (n === "NotFoundError" || n === "DevicesNotFoundError") {
+          return "camera မတွေ့ဘူး";
+        }
+        if (n === "OverconstrainedError" || n === "ConstraintNotSatisfiedError") {
+          return "camera ဖွင့်မရဘူး";
+        }
+        if (n === "NotSupportedError" || n === "TypeError") {
+          return "Chrome မှာ ဖွင့်ပြီး စမ်းပေးပါ";
+        }
+        if (n === "AbortError") {
+          return "တခြား app က camera သုံးနေတယ် — ပိတ်ပြီး ပြန်စမ်းပေးပါ";
+        }
+        if (m.indexOf("permission") >= 0 || m.indexOf("denied") >= 0 || m.indexOf("not allowed") >= 0) {
+          return "camera permission ပိတ်ထားတယ်";
+        }
+        if (m.indexOf("in use") >= 0 || m.indexOf("busy") >= 0 || m.indexOf("readable") >= 0) {
+          return "တခြား app က camera သုံးနေတယ် — ပိတ်ပြီး ပြန်စမ်းပေးပါ";
+        }
+        if (m.indexOf("secure") >= 0 || m.indexOf("https") >= 0) {
+          return "Chrome မှာ ဖွင့်ပြီး စမ်းပေးပါ";
+        }
+        return "camera ဖွင့်မရဘူး";
+      }
+
+      /* Stepped getUserMedia: full ideal constraints first, then looser, then default.
+         Permission denial won't be fixed by looser constraints, so stop early there. */
+      function tryGetUserMedia() {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+          return Promise.reject({ name: "NotSupportedError" });
+        }
+        if (window.isSecureContext === false) {
+          return Promise.reject({ name: "NotSupportedError" });
+        }
+        var attempts = [
+          { video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false },
+          { video: { facingMode: "user" }, audio: false },
+          { video: true, audio: false }
+        ];
+        var lastErr = null;
+        function next(i) {
+          if (i >= attempts.length) return Promise.reject(lastErr || { name: "UnknownError" });
+          return navigator.mediaDevices.getUserMedia(attempts[i]).catch(function (e) {
+            lastErr = e;
+            if (e && (e.name === "NotAllowedError" || e.name === "SecurityError" || e.name === "PermissionDeniedError")) {
+              throw e;
+            }
+            return next(i + 1);
+          });
+        }
+        return next(0);
+      }
+
+      function tryInitHands() {
+        if (hands) return true;
+        if (typeof Hands === "undefined") return false;
+        try {
+          hands = new Hands({ locateFile: function (f) {
+            return "https://cdn.jsdelivr.net/npm/@mediapipe/hands/" + f;
+          }});
+          hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 0,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.45
+          });
+          hands.onResults(onHands);
+          return true;
+        } catch (e) {
+          hands = null;
+          return false;
+        }
+      }
+
       camBtn.addEventListener("click", function () {
         ensureAudio();
         if (running) { stopCamera(); } else { startCamera(); }
       });
+      retryBtn.addEventListener("click", function () {
+        ensureAudio();
+        hideStageMsg();
+        if (!running) startCamera();
+      });
 
       function startCamera() {
-        if (typeof Hands === "undefined") {
-          stageMsg.textContent = "တစ်ခုခု လွဲနေတယ် — အင်တာနက် စစ်ပြီး ပြန်ဖွင့်ကြည့်ပါ။ နှိပ်တီးလို့တော့ ရတယ်။";
-          return;
-        }
+        if (starting || running) return;
+        starting = true;
+        hideStageMsg();
         camBtn.disabled = true;
         camBtn.textContent = "ဖွင့်နေတယ်…";
-        stageMsg.textContent = "";
-        navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
-          audio: false
-        }).then(function (s) {
+        setStatus("ဖွင့်နေတယ်…", false);
+
+        /* make sure the video element is phone-friendly before the stream arrives */
+        video.muted = true;
+        video.autoplay = true;
+        video.setAttribute("playsinline", "playsinline");
+        video.setAttribute("webkit-playsinline", "");
+        video.setAttribute("muted", "");
+
+        tryGetUserMedia().then(function (s) {
           stream = s;
           video.srcObject = s;
-          return video.play();
-        }).then(function () {
-          if (!hands) {
-            hands = new Hands({ locateFile: function (f) {
-              return "https://cdn.jsdelivr.net/npm/@mediapipe/hands/" + f;
-            }});
-            hands.setOptions({
-              maxNumHands: 2,
-              modelComplexity: 0,
-              minDetectionConfidence: 0.5,
-              minTrackingConfidence: 0.45
-            });
-            hands.onResults(onHands);
-          }
+          /* show the preview straight away — before MediaPipe is even touched */
           running = true;
           stage.classList.add("live");
           refreshDrumRects();
-          camBtn.disabled = false;
-          camBtn.textContent = "ကင်မရာ ပိတ်မယ်";
-          setStatus("ကင်မရာ ပွင့်ပြီ — တီးလို့ရပြီ", true);
-          requestAnimationFrame(tick);
-        }).catch(function () {
+          var played = false;
+          function onPlaying() {
+            if (played) return;
+            played = true;
+            starting = false;
+            camBtn.disabled = false;
+            camBtn.textContent = "ကင်မရာ ပိတ်မယ်";
+            /* hand tracking is optional: preview + tap-to-play work without it */
+            if (tryInitHands()) {
+              setStatus("ကင်မရာ ပွင့်ပြီ — တီးလို့ရပြီ", true);
+              requestAnimationFrame(tick);
+            } else {
+              setStatus("ကင်မရာ ပွင့်ပြီ — နှိပ်တီးလို့ရတယ်", true);
+            }
+          }
+          video.addEventListener("playing", onPlaying, { once: true });
+          var p = null;
+          try { p = video.play(); } catch (e) { p = null; }
+          if (p && typeof p.then === "function") {
+            p.then(onPlaying).catch(function () {
+              /* play() can reject on some phones while autoplay still starts;
+                 fall back to the playing event / timeout instead of failing */
+              setTimeout(onPlaying, 600);
+            });
+          } else {
+            setTimeout(onPlaying, 300);
+          }
+          /* safety: never hang on "ဖွင့်နေတယ်…" if play()/playing stalls */
+          setTimeout(onPlaying, 1500);
+        }).catch(function (err) {
+          starting = false;
+          running = false;
+          if (stream) { stream.getTracks().forEach(function (tr) { tr.stop(); }); stream = null; }
+          try { video.srcObject = null; } catch (e) {}
+          stage.classList.remove("live");
           camBtn.disabled = false;
           camBtn.textContent = "ကင်မရာ ဖွင့်မယ်";
           setStatus("ကင်မရာ မဖွင့်ရသေးဘူး — နှိပ်တီးလို့လည်း ရတယ်", false);
-          stageMsg.textContent = "ကင်မရာ ဖွင့်မရဘူး — permission ပိတ်ထားတာ ဖြစ်နိုင်တယ်။ နှိပ်တီးလို့တော့ ရတယ်။";
+          showStageError(cameraErrorText(err));
         });
       }
 
       function stopCamera() {
         running = false;
+        starting = false;
         if (stream) { stream.getTracks().forEach(function (tr) { tr.stop(); }); stream = null; }
         video.srcObject = null;
         stage.classList.remove("live");
         ctx2d.clearRect(0, 0, canvas.width, canvas.height);
         smoothLm = {};
         tipZone = {};
+        hideStageMsg();
+        camBtn.disabled = false;
         camBtn.textContent = "ကင်မရာ ဖွင့်မယ်";
         setStatus("ကင်မရာ ပိတ်ထားတယ် — နှိပ်တီးလို့လည်း ရတယ်", false);
       }
 
       function tick() {
         if (!running) return;
-        if (!sending && video.readyState >= 2) {
+        if (hands && !sending && video.readyState >= 2) {
           sending = true;
           hands.send({ image: video }).catch(function () {}).then(function () { sending = false; });
         }
