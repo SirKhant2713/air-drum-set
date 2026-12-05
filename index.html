@@ -128,14 +128,6 @@
           inset 0 -.6rem 1.1rem rgba(90,50,0,.35),
           inset 0 .35rem .7rem rgba(255,255,255,.45);
       }
-      .drum.cymbal::after {
-        content: ""; position: absolute; left: 50%; top: 50%;
-        width: 16%; height: 22%; transform: translate(-50%,-58%);
-        border-radius: 50%;
-        background: radial-gradient(circle at 42% 35%, #fff3c4, #e0a81c 70%, #9c6d05);
-        box-shadow: 0 .1rem .25rem rgba(0,0,0,.35);
-        pointer-events: none;
-      }
       .drum.cymbal .en, .drum.cymbal .my { position: relative; z-index: 1; text-shadow: 0 1px 0 rgba(255,244,200,.6); }
 
       /* hit feedback */
@@ -482,6 +474,7 @@
       var retryBtn = document.getElementById("retryBtn");
 
       var stream = null, hands = null, running = false, sending = false, starting = false;
+      var handsSeen = false, handsWatchdog = null;
       var HAND_CONNECTIONS = [
         [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
         [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]
@@ -652,12 +645,21 @@
             starting = false;
             camBtn.disabled = false;
             camBtn.textContent = "ကင်မရာ ပိတ်မယ်";
-            /* hand tracking is optional: preview + tap-to-play work without it */
+            /* hand tracking is optional: preview + tap-to-play work without it,
+               but if it cannot load, say so plainly instead of failing silently */
             if (tryInitHands()) {
               setStatus("ကင်မရာ ပွင့်ပြီ — တီးလို့ရပြီ", true);
               requestAnimationFrame(tick);
+              handsSeen = false;
+              if (handsWatchdog) clearTimeout(handsWatchdog);
+              handsWatchdog = setTimeout(function () {
+                handsWatchdog = null;
+                if (running && !handsSeen) {
+                  setStatus("လက် tracking တင်မရဘူး — နှိပ်တီးလို့ ရတယ်", false);
+                }
+              }, 6000);
             } else {
-              setStatus("ကင်မရာ ပွင့်ပြီ — နှိပ်တီးလို့ရတယ်", true);
+              setStatus("လက် tracking တင်မရဘူး — နှိပ်တီးလို့ ရတယ်", false);
             }
           }
           video.addEventListener("playing", onPlaying, { once: true });
@@ -690,6 +692,8 @@
       function stopCamera() {
         running = false;
         starting = false;
+        if (handsWatchdog) { clearTimeout(handsWatchdog); handsWatchdog = null; }
+        handsSeen = false;
         if (stream) { stream.getTracks().forEach(function (tr) { tr.stop(); }); stream = null; }
         video.srcObject = null;
         stage.classList.remove("live");
@@ -733,6 +737,10 @@
       }
 
       function onHands(results) {
+        if (!handsSeen) {
+          handsSeen = true;
+          if (handsWatchdog) { clearTimeout(handsWatchdog); handsWatchdog = null; }
+        }
         ctx2d.clearRect(0, 0, canvas.width, canvas.height);
         if (!results.multiHandLandmarks) return;
         var dpr = canvas.width / stage.clientWidth;
